@@ -227,7 +227,9 @@ dependencies:
   crypto: ^3.0.0
 
 dependency_overrides:
-  crypto: 3.0.6
+  # Пример переопределения транзитивного http_parser,
+  # который используется сетевым стеком Dio.
+  http_parser: 4.1.0
 ```
 
 Проверка:
@@ -236,7 +238,7 @@ flutter pub get
 flutter pub deps
 ```
 
-**Примечание:** override — временная мера. Версию нужно выбирать совместимую со всеми пакетами и проверять тестами; нельзя без проверки подставлять произвольную версию.
+**Примечание:** пример применим только если выбранная версия совместима с ограничениями пакетов в текущем графе зависимостей. Перед фиксацией сверить фактическое дерево через `flutter pub deps`; override — временная мера, а не способ скрыть конфликт.
 
 ### Задание 8. SVG-ассеты
 
@@ -690,7 +692,7 @@ buildTypes {
 
 ### Задание 30. Keystore и key.properties
 
-`android/key.properties` (не коммитить):
+`android/key.properties` (локальный файл, не коммитить):
 ```properties
 storePassword=CHANGE_ME
 keyPassword=CHANGE_ME
@@ -704,7 +706,35 @@ android/key.properties
 android/app/*.jks
 ```
 
-В Gradle загрузить файл через `Properties`, настроить `signingConfigs.release` и назначить его release build. Реальные пароли и ключи в GitHub не загружать.
+В начале `android/app/build.gradle`:
+```gradle
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+```
+
+Внутри `android { ... }`:
+```gradle
+signingConfigs {
+    release {
+        if (keystorePropertiesFile.exists()) {
+            keyAlias keystoreProperties["keyAlias"]
+            keyPassword keystoreProperties["keyPassword"]
+            storeFile file(keystoreProperties["storeFile"])
+            storePassword keystoreProperties["storePassword"]
+        }
+    }
+}
+buildTypes {
+    release {
+        signingConfig signingConfigs.release
+    }
+}
+```
+
+Перед релизной сборкой проверить, что файл ключей существует. Реальные пароли и ключи в GitHub не загружать.
 
 ---
 
@@ -816,34 +846,59 @@ linter:
 
 Примеры корректных имён: `cart_screen.dart`, `api_client.dart`, `user_profile.dart`. Не использовать пробелы и CamelCase в именах файлов.
 
-### Задание 38. Неизменяемость параметров
-
-В Dart нельзя переназначать параметры при включённом соответствующем анализе. Предпочитать локальные `final`:
-```dart
-int totalPrice(List<int> prices) {
-  var total = 0;
-  for (final price in prices) {
-    total += price;
-  }
-  return total;
-}
-```
-
-Если проект использует конкретное правило набора линтера для параметров, включить его согласно версии установленного набора и проверить через `flutter analyze`.
-
-### Задание 39. Освобождение AnimationController
+### Задание 38. Запрет переназначения параметров
 
 `analysis_options.yaml`:
 ```yaml
 linter:
   rules:
-    - cancel_subscriptions
-    - close_sinks
+    - parameter_assignments
 ```
 
-`AnimationController`:
+Правило `parameter_assignments` сообщает об изменении значения параметра внутри функции или метода.
+
 ```dart
-class PulseState extends State<Pulse> with SingleTickerProviderStateMixin {
+// Плохо: параметр total переназначается.
+int addTaxBad(int total) {
+  total = total + 20;
+  return total;
+}
+
+// Хорошо: параметр не меняется, вычисляется новое значение.
+int addTax(int total) {
+  final result = total + 20;
+  return result;
+}
+```
+
+Не путать с `prefer_final_parameters`: это правило устарело в новых версиях Dart и удаляется из SDK. После включения выполнить `flutter analyze`.
+
+### Задание 39. Контроль освобождения AnimationController
+
+Обычные правила `cancel_subscriptions` и `close_sinks` не проверяют освобождение `AnimationController`. Для отдельной проверки контроллеров можно подключить custom lint.
+
+`pubspec.yaml`:
+```yaml
+dev_dependencies:
+  custom_lint: ^0.7.5
+  flutter_custom_lints: ^1.0.19
+```
+
+`analysis_options.yaml`:
+```yaml
+analyzer:
+  plugins:
+    - custom_lint
+
+custom_lint:
+  rules:
+    - dispose_controllers
+```
+
+`AnimationController` обязательно освобождается в `dispose()`:
+```dart
+class PulseState extends State<Pulse>
+    with SingleTickerProviderStateMixin {
   late final AnimationController controller;
 
   @override
@@ -862,6 +917,8 @@ class PulseState extends State<Pulse> with SingleTickerProviderStateMixin {
   }
 }
 ```
+
+Проверка: `dart run custom_lint` и `flutter analyze`.
 
 ### Задание 40. Локальное подавление lint-предупреждения
 
