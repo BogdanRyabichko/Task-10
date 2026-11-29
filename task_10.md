@@ -1,1088 +1,426 @@
-# Практическая работа №10 — Flutter: структура и конфигурация проекта
+---
+title: "Практическая работа №10: Анатомия и архитектура проекта во Flutter"
+discipline: "Разработка мобильных приложений"
+tags:
+  [
+    flutter,
+    project-structure,
+    pubspec,
+    architecture,
+    feature-first,
+    flavors,
+    analysis-options,
+  ]
+---
 
-**Дисциплина:** Разработка мобильных приложений  
-**Тема:** Анатомия и архитектура проекта во Flutter  
-**Цель:** научиться настраивать ресурсы и зависимости, проектировать Feature-first/Clean Architecture, конфигурировать Android/iOS, анализатор, тесты и сборочные окружения.
+# Практическая работа: Анатомия и архитектура проекта во Flutter
 
-> Решения сверены с заданием преподавателя. Код приведён как фрагменты конкретных файлов: комментарий над каждым блоком указывает путь. Не вставляйте все фрагменты в один Dart-файл — конфигурации YAML, Gradle, XML, plist и Dart имеют разные форматы.
-
-## Содержание
-
-- [Блок 1. Ресурсы и pubspec.yaml (1–10)](#блок-1-ресурсы-и-pubspecyaml-1–10)
-- [Блок 2. Feature-first и Clean Architecture (11–20)](#блок-2-feature-first-и-clean-architecture-11–20)
-- [Блок 3. Android/iOS (21–30)](#блок-3-androidios-21–30)
-- [Блок 4. Линтинг и статический анализ (31–40)](#блок-4-линтинг-и-статический-анализ-31–40)
-- [Блок 5. Flavors, CI/CD и монорепозитории (41–50)](#блок-5-flavors-cicd-и-монорепозитории-41–50)
-- [Проверка проекта](#проверка-проекта)
+> [!NOTE]
+> **Цель работы:** Досконально изучить файловую структуру кроссплатформенного приложения на Flutter. Освоить управление зависимостями и ассетами через `pubspec.yaml`, настройку линтера в `analysis_options.yaml`, взаимодействие с нативными каталогами `android/` и `ios/`, а также научиться проектировать масштабируемую архитектуру каталога `lib/` по подходам Feature-first и Layer-first.
 
 ---
 
-## Блок 1. Ресурсы и pubspec.yaml (1–10)
+## 📋 Содержание
 
-### Задание 1. Каталог масштабируемых изображений (Density-aware)
+1. [Глобальная анатомия проекта Flutter](#1-глобальная-анатомия-проекта-flutter)
+2. [Тема 1. Конфигуратор pubspec.yaml и управление ресурсами](#тема-1-конфигуратор-pubspecyaml-и-управление-ресурсами)
+3. [Тема 2. Архитектура каталога lib: Layer-first vs Feature-first](#тема-2-архитектура-каталога-lib-layer-first-vs-feature-first)
+4. [Тема 3. Нативные платформенные каталоги: android и ios](#тема-3-нативные-платформенные-каталоги-android-и-ios)
+5. [Тема 4. Статический анализ и качество кода: analysis_options.yaml](#тема-4-статический-анализ-и-качество-кода-analysis_optionsyaml)
+6. [Тема 5. Разделение окружений сборки (Flavors) и директория test](#тема-5-разделение-окружений-сборки-flavors-и-директория-test)
+7. [50 Смешанных заданий по структуре и конфигурации проектов](#50-смешанных-заданий-по-структуре-и-конфигурации-проектов)
 
-**Решение:** зарегистрировать только базовый файл; Flutter автоматически выбирает варианты плотности из каталогов `2.0x` и `3.0x`.
+---
 
-`pubspec.yaml`:
+## 1. Глобальная анатомия проекта Flutter
+
+После выполнения команды `flutter create my_app` генерируется типовое дерево директорий, объединяющее общий Dart-код, нативные платформенные обертки, конфигурационные файлы и тестовый контур:
+
+```
+my_app/
+├── .dart_tool/                 <-- Служебные кэши сборщика Dart и генераторов кода
+├── android/                    <-- Нативный проект Android (Gradle, Manifest, Java/Kotlin)
+├── ios/                        <-- Нативный проект iOS (Xcode Workspace, CocoaPods, Swift)
+├── web/                        <-- Обертка для Web (index.html, манифест PWA)
+├── linux/ | macos/ | windows/  <-- Проекты для настольных операционных систем
+├── lib/                        <-- 🎯 ОСНОВНОЙ ДАРТ-КОД ПРИЛОЖЕНИЯ (95% работы)
+│   └── main.dart               <-- Точка входа в программу (функция main)
+├── test/                       <-- Модульные, интеграционные и виджет-тесты
+├── assets/ (создается вручную) <-- Шрифты, картинки, SVG, аудио, статические JSON
+├── .gitignore                  <-- Список файлов, исключаемых из системы контроля версий
+├── .metadata                   <-- Служебный файл Flutter CLI для отслеживания версий
+├── analysis_options.yaml       <-- Правила статического анализатора и линтера кода
+├── pubspec.yaml                <-- Паспорт приложения: зависимости, шрифты, метаданные
+└── pubspec.lock                <-- Фиксатор точных версий скачанных библиотек
+```
+
+> [!IMPORTANT]
+> Каталоги `.dart_tool/`, `build/`, а также сгенерированные файлы платформенных сборок никогда не коммитятся в Git. Они полностью воспроизводятся при выполнении команд `flutter pub get` и `flutter build`.
+
+---
+
+## Тема 1. Конфигуратор pubspec.yaml и управление ресурсами
+
+Файл `pubspec.yaml` управляет именем приложения, версионированием, сторонними библиотеками (плагинами) и ресурсами (Assets).
+
+### Версионирование приложения (Синтаксис semver)
+
+Строка `version: 1.2.0+15` разделена знаком `+`:
+
+- `1.2.0` — отображаемая версия (Version Name для пользователя / App Store).
+- `15` — целочисленный номер сборки (Version Code для Google Play / Build Number).
+
+### Пример конфигурации pubspec.yaml
+
 ```yaml
+name: mobile_store_app
+description: "Клиентское приложение интернет-магазина на Flutter"
+publish_to: "none" # Запрет случайной публикации в публичный репозиторий pub.dev
+
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Сторонние библиотеки из pub.dev (семантическое версионирование ^)
+  cupertino_icons: ^1.0.8
+  dio: ^5.4.1 # Сетевой клиент
+  shared_preferences: ^2.2.2 # Локальное key-value хранилище
+  intl: ^0.19.0 # Форматирование дат и чисел
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0 # Рекомендованный набор правил линтера
+
 flutter:
   uses-material-design: true
+
+  # Регистрация статических ассетов
   assets:
-    - assets/images/logo.png
-```
+    - assets/images/ # Регистрация целой папки с картинками
+    - assets/icons/logo.svg # Регистрация конкретного файла
+    - assets/mock_data.json # Локальные тестовые данные
 
-Структура:
-```text
-assets/images/logo.png
-assets/images/2.0x/logo.png
-assets/images/3.0x/logo.png
-```
-
-Использование:
-```dart
-Image.asset('assets/images/logo.png', width: 120, height: 120)
-```
-
-**Проверка:** запустить приложение на эмуляторах с разным devicePixelRatio и убедиться, что логотип отображается без размытия.
-
-### Задание 2. Шрифты normal и italic для светлой и тёмной темы
-
-`pubspec.yaml`:
-```yaml
-flutter:
+  # Подключение кастомных шрифтов
   fonts:
-    - family: Montserrat
+    - family: RobotoCustom
       fonts:
-        - asset: assets/fonts/Montserrat-Regular.ttf
+        - asset: assets/fonts/Roboto-Regular.ttf
           weight: 400
-        - asset: assets/fonts/Montserrat-Italic.ttf
-          style: italic
-          weight: 400
+        - asset: assets/fonts/Roboto-Bold.ttf
+          weight: 700
 ```
 
-`lib/main.dart`:
-```dart
-MaterialApp(
-  theme: ThemeData(fontFamily: 'Montserrat', brightness: Brightness.light),
-  darkTheme: ThemeData(fontFamily: 'Montserrat', brightness: Brightness.dark),
-  themeMode: ThemeMode.system,
-  home: const Scaffold(
-    body: Column(
-      children: [
-        Text('Обычный текст'),
-        Text('Курсивный текст', style: TextStyle(fontStyle: FontStyle.italic)),
-      ],
-    ),
-  ),
-)
-```
+> [!WARNING]
+> Файл `pubspec.lock` фиксирует точные до последнего коммита версии библиотек, гарантируя одинаковую сборку у всех разработчиков команды. Его **обязательно** сохраняют в Git для конечных приложений.
 
-### Задание 3. Локальный пакет шрифта
+### Задания для закрепления
 
-В корневом `pubspec.yaml`:
-```yaml
-dependencies:
-  flutter:
-    sdk: flutter
-  typography_kit:
-    path: packages/typography_kit
-```
-
-`packages/typography_kit/pubspec.yaml`:
-```yaml
-name: typography_kit
-publish_to: none
-version: 1.0.0
-environment:
-  sdk: '>=3.3.0 <4.0.0'
-dependencies:
-  flutter:
-    sdk: flutter
-flutter:
-  fonts:
-    - family: Montserrat
-      fonts:
-        - asset: assets/Montserrat-Regular.ttf
-          weight: 400
-```
-
-`packages/typography_kit/lib/typography_kit.dart`:
-```dart
-import 'package:flutter/widgets.dart';
-
-class TypographyKit {
-  TypographyKit._();
-  static const family = 'Montserrat';
-  static TextStyle body(BuildContext context) =>
-      Theme.of(context).textTheme.bodyLarge!.copyWith(fontFamily: family);
-}
-```
-
-### Задание 4. Подключение MP4-видео
-
-`pubspec.yaml`:
-```yaml
-dependencies:
-  flutter:
-    sdk: flutter
-  video_player: ^2.8.0
-flutter:
-  assets:
-    - assets/video/auth_bg.mp4
-```
-
-`lib/features/auth/presentation/auth_video.dart`:
-```dart
-import 'package:flutter/material.dart';
-import 'package:video_player/video_player.dart';
-
-class AuthVideo extends StatefulWidget {
-  const AuthVideo({super.key});
-  @override
-  State<AuthVideo> createState() => _AuthVideoState();
-}
-
-class _AuthVideoState extends State<AuthVideo> {
-  late final VideoPlayerController controller;
-
-  @override
-  void initState() {
-    super.initState();
-    controller = VideoPlayerController.asset('assets/video/auth_bg.mp4')
-      ..setLooping(true)
-      ..initialize().then((_) {
-        if (mounted) setState(() {});
-        controller.play();
-      });
-  }
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => controller.value.isInitialized
-      ? AspectRatio(
-          aspectRatio: controller.value.aspectRatio,
-          child: VideoPlayer(controller),
-        )
-      : const Center(child: CircularProgressIndicator());
-}
-```
-
-### Задание 5. Папка звуковых эффектов
-
-`pubspec.yaml`:
-```yaml
-dependencies:
-  audioplayers: ^5.2.1
-flutter:
-  assets:
-    - assets/audio/
-```
-
-`lib/core/sfx.dart`:
-```dart
-import 'package:audioplayers/audioplayers.dart';
-
-class Sfx {
-  Sfx._();
-  static final AudioPlayer _player = AudioPlayer();
-
-  static Future<void> tap() =>
-      _player.play(AssetSource('audio/tap.mp3'));
-}
-```
-
-Файлы: `assets/audio/tap.mp3`, `assets/audio/select.mp3`. В `AssetSource` путь указывается без префикса `assets/`.
-
-### Задание 6. Удаление неиспользуемых зависимостей
-
-Сначала проверить импорты в `lib/` и `test/`, затем выполнить:
-```bash
-dart pub deps
-flutter pub deps
-flutter pub get
-```
-
-Удалить из `dependencies` только пакет, который не импортируется и не нужен другим частям проекта. Пример итогового минимального раздела:
-```yaml
-dependencies:
-  flutter:
-    sdk: flutter
-  dio: ^5.4.1
-```
-
-**Важно:** транзитивный пакет нельзя удалять вручную из `pubspec.lock`; lock-файл обновляет Pub.
-
-### Задание 7. Переопределение транзитивной зависимости
-
-`pubspec.yaml`:
-```yaml
-dependencies:
-  flutter:
-    sdk: flutter
-  crypto: ^3.0.0
-
-dependency_overrides:
-  crypto: 3.0.6
-```
-
-Проверка:
-```bash
-flutter pub get
-flutter pub deps
-```
-
-**Примечание:** override — временная мера. Версию нужно выбирать совместимую со всеми пакетами и проверять тестами; нельзя без проверки подставлять произвольную версию.
-
-### Задание 8. SVG-ассеты
-
-`pubspec.yaml`:
-```yaml
-dependencies:
-  flutter:
-    sdk: flutter
-  flutter_svg: ^2.0.10
-flutter:
-  assets:
-    - assets/icons/
-```
-
-`lib/main.dart`:
-```dart
-import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
-
-class SvgLogo extends StatelessWidget {
-  const SvgLogo({super.key});
-  @override
-  Widget build(BuildContext context) =>
-      SvgPicture.asset('assets/icons/logo.svg', width: 96, height: 96);
-}
-```
-
-### Задание 9. Чтение JSON через rootBundle с обработкой ошибок
-
-`pubspec.yaml`:
-```yaml
-flutter:
-  assets:
-    - assets/mock.json
-```
-
-`lib/core/mock_loader.dart`:
-```dart
-import 'dart:convert';
-import 'package:flutter/services.dart';
-
-class MockLoader {
-  static Future<Map<String, dynamic>> load() async {
-    final raw = await rootBundle.loadString('assets/mock.json');
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('Ожидался JSON-объект');
-    }
-    return decoded;
-  }
-}
-```
-
-Пример `assets/mock.json`:
-```json
-{"name":"catalog","count":42}
-```
-
-В интерфейсе вызов оборачивается в `try/catch`; для ошибок чтения показывается отдельное сообщение, а не пустой экран.
-
-### Задание 10. versionCode для RuStore и Google Play
-
-`pubspec.yaml` задаёт отображаемую версию:
-```yaml
-version: 2.4.1+35
-```
-
-В `android/app/build.gradle` (Groovy):
-```gradle
-def buildVersionCode() {
-    def ciNumber = System.getenv("BUILD_NUMBER")
-    if (ciNumber != null && ciNumber.isInteger()) {
-        return ciNumber.toInteger()
-    }
-    return (System.currentTimeMillis() / 1000L).toInteger()
-}
-
-android {
-    defaultConfig {
-        versionName "2.4.1"
-        versionCode buildVersionCode()
-    }
-}
-```
-
-**Важно:** versionCode должен быть положительным, укладываться в лимит магазина и увеличиваться для каждой публикации. В CI лучше передавать уникальный возрастающий `BUILD_NUMBER`; timestamp — запасной вариант с секундной точностью.
+1. **Регистрация каталога иконок:** Создайте директорию `assets/icons/` и подключите её в секцию `assets` файла `pubspec.yaml`.
+2. **Управление версиями:** Измените версию приложения на номер `2.4.1` со сборочным кодом `35` и объясните разницу между ними.
+3. **Подключение двух начертаний шрифта:** Скачайте бесплатный шрифт (например, `Montserrat`) и зарегистрируйте начертания `Regular` и `SemiBold` с соответствующими весами `weight: 400` и `weight: 600`.
+4. **Локальная зависимость (Path dependency):** Подключите локальный модуль библиотеки из соседней папки через синтаксис `path: ../packages/core_kit`.
+5. **Анализ pubspec.lock:** Выполните команду `flutter pub get` и найдите в `pubspec.lock` транзитивную зависимость библиотеки `dio`.
 
 ---
 
-## Блок 2. Feature-first и Clean Architecture (11–20)
+## Тема 2. Архитектура каталога lib: Layer-first vs Feature-first
 
-### Задание 11. Структура фичи cart
+Директория `lib/` содержит всю кодовую базу. При масштабировании проекта хаотичное складывание файлов в одну папку приводит к спагетти-коду. В коммерческой разработке применяются два базовых стандарта.
 
-```text
-lib/features/cart/
-  data/
-  domain/
-  presentation/
+### Подход 1: Layer-first (Разделение по слоям)
+
+Подходит для небольших утилит и компактных приложений (до 10–15 экранов).
+
+```
+lib/
+├── main.dart
+├── models/         <-- Все DTO и классы данных (User, Product, Order)
+├── screens/        <-- Все экраны приложения (HomeScreen, CartScreen)
+├── widgets/        <-- Общие переиспользуемые виджеты (CustomButton)
+├── services/       <-- Сетевые вызовы и работа с базами данных
+└── utils/          <-- Константы, хелперы, форматирование
 ```
 
-Создание каталогов:
-```bash
-mkdir -p lib/features/cart/{data,domain,presentation}
+### Подход 2: Feature-first (Разделение по фичам / функционалу)
+
+Рекомендованный индустриальный стандарт для средних и крупных мобильных приложений (Clean Architecture / BLoC / Riverpod).
+
+```
+lib/
+├── main.dart
+├── core/                       <-- Ядро: общее для всего приложения
+│   ├── network/                <-- Настройки Dio, перехватчики (Interceptors)
+│   ├── theme/                  <-- Цветовые палитры, стили текста
+│   ├── constants/              <-- Строковые константы, эндпоинты API
+│   └── error/                  <-- Классы исключений (Failures, Exceptions)
+│
+└── features/                   <-- Модули независимых фичей
+    ├── auth/                   <-- Фича авторизации
+    │   ├── data/               <-- Источники данных (API, SharedPreferences)
+    │   ├── domain/             <-- Бизнес-логика, сущности, Use Cases
+    │   └── presentation/       <-- Экраны входа, виджеты форм, контроллеры/BLoC
+    │
+    └── catalog/                <-- Фича каталога товаров
+        ├── data/
+        ├── domain/
+        └── presentation/
 ```
 
-### Задание 12. Слой Data
+### Пример точки входа (lib/main.dart)
 
-```text
-lib/features/cart/data/
-  datasources/cart_remote_datasource.dart
-  datasources/cart_local_datasource.dart
-  models/cart_item_dto.dart
-  repositories/cart_repository_impl.dart
-```
-
-`cart_item_dto.dart`:
-```dart
-class CartItemDto {
-  const CartItemDto({required this.id, required this.title, required this.price});
-  final String id;
-  final String title;
-  final double price;
-
-  factory CartItemDto.fromJson(Map<String, dynamic> json) => CartItemDto(
-    id: json['id'] as String,
-    title: json['title'] as String,
-    price: (json['price'] as num).toDouble(),
-  );
-}
-```
-
-### Задание 13. Слой Domain
-
-```text
-lib/features/cart/domain/
-  entities/cart_item.dart
-  repositories/cart_repository.dart
-  usecases/get_cart.dart
-```
-
-`cart_item.dart`:
-```dart
-class CartItem {
-  const CartItem({required this.id, required this.title, required this.price});
-  final String id;
-  final String title;
-  final double price;
-}
-```
-
-`cart_repository.dart`:
-```dart
-import '../entities/cart_item.dart';
-
-abstract interface class CartRepository {
-  Future<List<CartItem>> getItems();
-}
-```
-
-### Задание 14. Core Network: клиент, токен и таймауты
-
-`pubspec.yaml`: `dio: ^5.4.1`.
-
-`lib/core/network/api_client.dart`:
-```dart
-import 'package:dio/dio.dart';
-
-class ApiClient {
-  ApiClient({required String baseUrl, required Future<String?> Function() token})
-      : dio = Dio(BaseOptions(
-          baseUrl: baseUrl,
-          connectTimeout: const Duration(seconds: 15),
-          receiveTimeout: const Duration(seconds: 15),
-        )) {
-    dio.interceptors.add(InterceptorsWrapper(
-      onRequest: (options, handler) async {
-        final value = await token();
-        if (value != null && value.isNotEmpty) {
-          options.headers['Authorization'] = 'Bearer $value';
-        }
-        handler.next(options);
-      },
-    ));
-  }
-
-  final Dio dio;
-}
-```
-
-### Задание 15. Core Storage на flutter_secure_storage
-
-`pubspec.yaml`:
-```yaml
-dependencies:
-  flutter_secure_storage: ^9.2.2
-```
-
-`lib/core/storage/secure_storage.dart`:
-```dart
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
-class SecureStorage {
-  SecureStorage({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
-  final FlutterSecureStorage _storage;
-
-  Future<void> saveToken(String token) =>
-      _storage.write(key: 'auth_token', value: token);
-  Future<String?> readToken() => _storage.read(key: 'auth_token');
-  Future<void> deleteToken() => _storage.delete(key: 'auth_token');
-}
-```
-
-### Задание 16. Core UI / Design System
-
-`lib/core/ui/app_button.dart`:
 ```dart
 import 'package:flutter/material.dart';
 
-class AppButton extends StatelessWidget {
-  const AppButton({super.key, required this.label, required this.onPressed});
-  final String label;
-  final VoidCallback? onPressed;
+void main() {
+  // Гарантия инициализации биндингов движка Flutter перед стартом
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const MainApplication());
+}
+
+class MainApplication extends StatelessWidget {
+  const MainApplication({super.key});
 
   @override
-  Widget build(BuildContext context) => FilledButton(
-    onPressed: onPressed,
-    child: Text(label),
-  );
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Store App',
+      debugShowCheckedModeBanner: false, // Отключение ленты DEBUG в углу
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+        useMaterial3: true,
+      ),
+      home: const Scaffold(
+        body: Center(child: Text('Базовый каркас инициализирован')),
+      ),
+    );
+  }
 }
 ```
 
-Аналогично общие компоненты размещаются в `core/ui/`: `app_dialog.dart`, `app_text_field.dart`, `app_loading.dart`.
+### Задания для закрепления
 
-### Задание 17. Локализация l10n
+1. **Каркас структуры Feature-first:** Создайте в папке `lib/features/` структуру подпапок для фичи `profile` (подпапки `data`, `domain`, `presentation`).
+2. **Модуль ядра приложения (core):** Вынесите все текстовые константы API-адресов в файл `lib/core/constants/api_constants.dart`.
+3. **Изоляция темы приложения:** Создайте класс `AppTheme` в `lib/core/theme/` с методами возврата светлой и темной темы `ThemeData`.
+4. **Устранение жестких зависимостей:** Реорганизуйте проект: разделите экраны и их приватные виджеты так, чтобы приватные виджеты лежали в папке `presentation/widgets/`.
+5. **Экспорт через барели (Barrel files):** Создайте файл `lib/features/auth/auth.dart`, экспортирующий наружу только публичные контракты фичи через оператор `export`.
 
-`l10n.yaml`:
+---
+
+## Тема 3. Нативные платформенные каталоги: android и ios
+
+Flutter компилирует Dart-код в машинные инструкции, но хостится внутри нативного платформенного контейнера.
+
+```
+       Flutter Engine (lib/main.dart)
+                     │
+         Platform Channels / FFI
+                     │
+        ┌────────────┴────────────┐
+        ▼                         ▼
+  Android Container          iOS Container
+ (android/app/src/...)      (ios/Runner/...)
+```
+
+### Разбор каталога `android/`
+
+- `android/app/build.gradle` (или `build.gradle.kts`): задает `applicationId` (уникальный пакет в Google Play), `minSdkVersion` (минимум API 21+), `targetSdkVersion` и правила подписи ключами (`signingConfigs`).
+- `android/app/src/main/AndroidManifest.xml`: системные разрешения (`INTERNET`, `CAMERA`) и конфигурация стартовой `MainActivity`.
+- `android/app/src/main/res/`: нативные иконки лаунчера (`mipmap-*`) и ресурсы сплэш-скрина.
+
+### Разбор каталога `ios/`
+
+- `ios/Runner.xcworkspace`: файл проекта для открытия в среде Apple Xcode.
+- `ios/Runner/Info.plist`: файл разрешений iOS (описания доступа к камере `NSCameraUsageDescription`, геолокации, настройки ориентации).
+- `ios/Podfile`: конфигурация менеджера нативных зависимостей CocoaPods.
+
+### Автоматизация через плагины экосистемы
+
+Вместо ручного перекладывания десятков иконок по папкам разрешений используются инструменты:
+
+1. `flutter_launcher_icons`: пакет, генерирующий адаптивные иконки для Android и iOS из одного исходного PNG размером 1024x1024.
+2. `flutter_native_splash`: пакет, настраивающий экран мгновенного нативного запуска (до прогрева виртуальной машины Dart).
+
+### Задания для закрепления
+
+1. **Смена идентификатора пакета:** Измените `applicationId` в `android/app/build.gradle` на формат `ru.university.myapp`.
+2. **Доступ к сети в Android Manifest:** Добавьте разрешение `<uses-permission android:name="android.permission.INTERNET"/>` в файл манифеста.
+3. **Ограничение минимальной версии Android:** Поднимите уровень `minSdkVersion` до 24 в сборочном скрипте Gradle.
+4. **Описание разрешения iOS:** Добавьте в `Info.plist` строковый ключ `NSPhotoLibraryUsageDescription` с текстом обоснования для пользователя.
+5. **Генерация иконок через плагин:** Сконфигурируйте секцию `flutter_launcher_icons` в `pubspec.yaml` и запустите команду генерации `dart run flutter_launcher_icons`.
+
+---
+
+## Тема 4. Статический анализ и качество кода: analysis_options.yaml
+
+Файл `analysis_options.yaml` управляет поведением компилятора Dart, предотвращая неочевидные баги и формируя единый командный стиль кода.
+
+### Пример промышленной конфигурации
+
 ```yaml
-arb-dir: lib/l10n
-template-arb-file: app_en.arb
-output-localization-file: app_localizations.dart
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  # Исключение сгенерированных файлов из проверки анализатором
+  exclude:
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "build/**"
+
+  # Режим строгой типизации (Dart Strict Mode)
+  language:
+    strict-casts: true # Запрет неявного приведения dynamic к конкретным типам
+    strict-inference: true # Запрет вывода типа dynamic при отсутствии подсказок
+    strict-raw-types: true # Запрет использования обобщенных типов без параметров (List вместо List<T>)
+
+linter:
+  rules:
+    - prefer_const_constructors # Требовать const у виджетов где возможно
+    - prefer_const_declarations # Использовать const вместо final для литералов
+    - avoid_print # Запрет использования print() в продакшене
+    - unawaited_futures # Запрет вызова Future без await или unawaited()
+    - always_declare_return_types # Всегда указывать тип возвращаемого значения
+    - cancel_subscriptions # Контроль закрытия StreamSubscription
+    - close_sinks # Контроль закрытия StreamController
+    - prefer_final_locals # Локальные переменные должны быть final
 ```
 
-`lib/l10n/app_en.arb`:
-```json
-{"@@locale":"en","hello":"Hello"}
+### Задания для закрепления
+
+1. **Включение правила prefer_const_constructors:** Активируйте правило и проверьте, как анализатор подчеркивает виджеты без ключевого слова `const`.
+2. **Защита от сырых типов (strict-raw-types):** Включите строгую типизацию и исправьте ошибки в объявлении переменных вида `List items = [];`.
+3. **Блокировка console.log / print:** Активируйте правило `avoid_print` и замените все вызовы `print` на библиотечный логгер `debugPrint()` или пакет `logger`.
+4. **Исключение служебных папок:** Добавьте в блок `analyzer.exclude` пути к сгенерированным локализациям.
+5. **Проверка проекта через консоль:** Запустите полную проверку кодовой базы через терминал командой `flutter analyze` и добейтесь статуса `No issues found!`.
+
+---
+
+## Тема 5. Разделение окружений сборки (Flavors) и директория test
+
+В коммерческой разработке приложение существует минимум в двух версиях: **Development (Dev)** со стендовыми серверами и тестовой базой данных, и **Production (Prod)** с реальными платежами и пользователями.
+
+### Способ 1: Использование независимых точек входа и `--dart-define`
+
+Создаются раздельные файлы запуска:
+
+- `lib/main_dev.dart`
+- `lib/main_prod.dart`
+
+Команда сборки:
+
+```bash
+flutter run -t lib/main_dev.dart --dart-define=BASE_URL=https://dev.api.store.ru
+flutter run -t lib/main_prod.dart --dart-define=BASE_URL=https://api.store.ru
 ```
 
-`lib/l10n/app_ru.arb`:
-```json
-{"@@locale":"ru","hello":"Привет"}
-```
+Чтение переменной в коде:
 
-Включить генерацию в `pubspec.yaml`: `flutter: generate: true`. Затем выполнить `flutter gen-l10n`.
-
-### Задание 18. App Router через GoRouter
-
-`pubspec.yaml`: `go_router: ^14.0.0`.
-
-`lib/core/router/app_router.dart`:
 ```dart
-import 'package:go_router/go_router.dart';
-import '../../features/cart/presentation/cart_screen.dart';
-
-final appRouter = GoRouter(
-  initialLocation: '/',
-  routes: [
-    GoRoute(
-      path: '/',
-      builder: (context, state) => const CartScreen(),
-    ),
-  ],
+const String apiBaseUrl = String.fromEnvironment(
+  'BASE_URL',
+  defaultValue: 'https://dev.api.store.ru',
 );
 ```
 
-В `MaterialApp.router` передать `routerConfig: appRouter`.
+### Организация директории `test/`
 
-### Задание 19. Service Locator / DI через get_it
+В папке `test/` зеркалируется структура папки `lib/`:
 
-`pubspec.yaml`: `get_it: ^7.7.0`.
-
-`lib/core/di/injection_container.dart`:
-```dart
-import 'package:get_it/get_it.dart';
-
-final getIt = GetIt.instance;
-
-Future<void> configureDependencies() async {
-  getIt.registerLazySingleton<DateTime Function>(() => DateTime.now);
-}
+```
+test/
+├── unit/                       <-- Тесты чистых функций и вычислений
+│   └── price_calculator_test.dart
+├── widget/                     <-- Тесты интерфейсных компонентов
+│   └── custom_button_test.dart
+└── mocks/                      <-- Поддельные сетевые ответы и заглушки
 ```
 
-Вызвать `await configureDependencies()` до `runApp()` после `WidgetsFlutterBinding.ensureInitialized()`.
+### Задания для закрепления
 
-### Задание 20. Логгер с уровнями
-
-`lib/core/logger/app_logger.dart`:
-```dart
-import 'package:flutter/foundation.dart';
-
-enum LogLevel { debug, info, warning, error }
-
-class AppLogger {
-  AppLogger._();
-  static void log(LogLevel level, String message) {
-    if (kDebugMode) debugPrint('[${level.name}] $message');
-  }
-}
-```
-
-Для production не выводить токены, пароли и персональные данные.
+1. **Создание раздельных точек входа:** Создайте файлы `lib/main_dev.dart` и `lib/main_prod.dart`, запускающие приложение с разным заголовком в AppBar.
+2. **Чтение флага через String.fromEnvironment:** Считайте строковый ключ API-ключа из параметров сборки с предоставлением значения по умолчанию.
+3. **Написание первого Unit-теста:** В папке `test/` напишите тест функции сложения стоимости корзины с помощью метода `test()` и матчера `expect()`.
+4. **Виджет-тест экрана:** С помощью функции `testWidgets()` проверьте наличие текста на экране и нажатие на кнопку через `tester.tap()`.
+5. **Запуск тестов из командной строки:** Запустите прогон всех тестов проекта командой `flutter test` с выводом покрытия кода.
 
 ---
 
-## Блок 3. Android/iOS (21–30)
+## 50 Смешанных заданий по структуре и конфигурации проектов
 
-### Задание 21. Отображаемое имя приложения
+Задания охватывают реальные задачи настройки мобильных проектов перед публикацией в магазины приложений (App Store, Google Play, RuStore).
 
-Android, `android/app/src/main/AndroidManifest.xml`:
-```xml
-<application android:label="My Store" ...>
-```
+### Блок 1: Конфигурация ресурсов, шрифтов и pubspec.yaml (1–10)
 
-iOS, `ios/Runner/Info.plist`:
-```xml
-<key>CFBundleDisplayName</key>
-<string>My Store</string>
-```
+1. **Каталог масштабируемых изображений (Density-aware):** Настройте структуру ассетов с коэффициентами плотности: `assets/images/logo.png`, `assets/images/2.0x/logo.png`, `assets/images/3.0x/logo.png`.
+2. **Конфигурация темной и светлой темы шрифтов:** Подключите семейство шрифтов с раздельными начертаниями для стилей `italic` и `normal`.
+3. **Локальный пакет шрифта:** Настройте подключение шрифта из изолированного локального пакета проекта.
+4. **Подключение видеофайла в ассеты:** Зарегистрируйте MP4-видеоролик в `pubspec.yaml` для фонового экрана авторизации.
+5. **Пакетирование звуковых эффектов:** Сконфигурируйте папку `assets/audio/` для хранения звуков нажатия кнопок.
+6. **Очистка от неиспользуемых зависимостей:** Проанализируйте `pubspec.yaml` и удалите избыточные библиотеки с помощью утилиты `dart pub deps`.
+7. **Переопределение зависимостей (dependency_overrides):** Зафиксируйте конкретную версию конфликтующей транзитивной библиотеки через блок переопределения.
+8. **Внедрение векторных SVG-ассетов:** Настройте папку векторной графики и подключите библиотеку `flutter_svg`.
+9. **Загрузка тестового JSON-файла:** Напишите метод чтения файла `rootBundle.loadString('assets/mock.json')` с обработкой ошибок.
+10. **Версионирование для RuStore и Google Play:** Настройте схему генерации `versionCode` на основе таймстемпа сборки.
 
-### Задание 22. Портретная ориентация
+### Блок 2: Архитектура директорий Feature-first и Clean Architecture (11–20)
 
-Android, атрибут стартовой Activity:
-```xml
-<activity
-    android:name=".MainActivity"
-    android:screenOrientation="portrait"
-    android:exported="true">
-```
+11. **Иерархия фичи корзины покупок:** Спроектируйте дерево папок для фичи `cart` со слоями `data`, `domain`, `presentation`.
+12. **Выделение слоя данных (Data Layer):** Создайте подпапки `datasources` (удаленный и локальный источник), `models` (DTO) и `repositories`.
+13. **Выделение слоя бизнес-логики (Domain Layer):** Создайте подпапки `entities` (чистые модели), `repositories` (абстрактные интерфейсы) и `usecases`.
+14. **Модуль сетевого клиента (Core Network):** Спроектируйте модуль с базовым классом сетевого клиента, перехватчиком токенов и обработчиком таймаутов.
+15. **Модуль локального хранилища (Core Storage):** Создайте интерфейс безопасного хранилища на базе `flutter_secure_storage`.
+16. **Общие UI-компоненты (Core UI / Design System):** Создайте каталог переиспользуемых кнопок, диалогов, полей ввода и шиммеров загрузки.
+17. **Организация локализации (l10n):** Настройте конфигурационный файл `l10n.yaml` и папку `lib/l10n/` с файлами переводов `app_ru.arb` и `app_en.arb`.
+18. **Менеджер маршрутизации (App Router):** Вынесите конфигурацию декларативной навигации (GoRouter или AutoRoute) в файл `lib/core/router/app_router.dart`.
+19. **Шина внедрения зависимостей (Service Locator / DI):** Создайте файл `lib/core/di/injection_container.dart` для инициализации сервисов через `get_it`.
+20. **Конфигурация логгера:** Настройте глобальный сервис логирования с разделением уровней: `debug`, `info`, `warning`, `error`.
 
-iOS, `Info.plist`: в `UISupportedInterfaceOrientations` оставить `UIInterfaceOrientationPortrait`.
+### Блок 3: Нативная интеграция Android/iOS и платформенные настройки (21–30)
 
-### Задание 23. Разрешение геолокации
+21. **Настройка имени приложения (Display Name):** Измените отображаемое под иконкой имя приложения раздельно для Android (`android:label`) и iOS (`CFBundleDisplayName`).
+22. **Блокировка поворота экрана:** Зафиксируйте портретную ориентацию приложения средствами файлов `AndroidManifest.xml` и `Info.plist`.
+23. **Настройка прав на геолокацию:** Добавьте ключи `NSLocationWhenInUseUsageDescription` в iOS и разрешения `ACCESS_FINE_LOCATION` в Android.
+24. **Конфигурация сетевой безопасности (Cleartext HTTP):** Разрешите обращение по незашифрованному протоколу HTTP к локальному серверу разработки в `network_security_config.xml`.
+25. **Генератор сплэш-скрина (Native Splash):** Настройте пакет `flutter_native_splash` с фирменным цветом фона и центрированным логотипом.
+26. **Настройка глубоких ссылок (Deep Links):** Сконфигурируйте схему `myapp://` в манифесте Android и схему URL Types в iOS.
+27. **Поддержка динамических цветов (Android 12+ Monet):** Настройте тему `Theme.Material3.DayNight` в нативном слое Android.
+28. **Файл конфигурации CocoaPods (Podfile):** Настройте параметр `platform :ios, '13.0'` в файле `ios/Podfile`.
+29. **Настройка ProGuard для обфускации кода:** Создайте файл `android/app/proguard-rules.pro` для защиты и сжатия нативного байт-кода при релизной сборке.
+30. **Конфигурация ключей подписи (Keystore):** Создайте файл `key.properties` и подключите его в `build.gradle` без попадания паролей в Git.
 
-Android Manifest:
-```xml
-<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-```
+### Блок 4: Линтинг, анализ кода и правила статической типизации (31–40)
 
-iOS Info.plist:
-```xml
-<key>NSLocationWhenInUseUsageDescription</key>
-<string>Геолокация нужна для показа объектов рядом с вами.</string>
-```
+31. **Включение набора правил Very Good Analysis:** Подключите популярный промышленный набор строгих правил `package:very_good_analysis/analysis_options.yaml`.
+32. **Запрет пустых блоков catch:** Активируйте правило линтера `empty_catches: false` и обеспечьте логирование всех исключений.
+33. **Контроль длины строк:** Добавьте правило максимальной длины строки в 80 или 120 символов (`lines_longer_than_80_chars`).
+34. **Сортировка импортов:** Включите правило `directives_ordering`, автоматически группирующее системные импорты, импорты пакетов и локальные файлы.
+35. **Запрет использования BuildContext через асинхронные паузы:** Активируйте правило `use_build_context_synchronously` для предотвращения крашей UI.
+36. **Требование комментариев к публичному API:** Включите правило `public_member_api_docs` для проверки документирования методов библиотек.
+37. **Контроль именования файлов:** Активируйте правило `file_names`, требующее формат `snake_case` для всех файлов проекта.
+38. **Запрет мутации параметров:** Настройте правило, поощряющее неизменяемость аргументов функций.
+39. **Предотвращение утечек памяти анимаций:** Включите правила обязательного вызова `dispose()` у контроллеров анимации `AnimationController`.
+40. **Подавление предупреждений линтера на строке:** Используйте комментарий `// ignore: rule_name` и объясните риски его применения.
 
-Одних записей в конфигурации недостаточно: runtime-разрешение запрашивается у пользователя через подходящий Flutter-плагин.
+### Блок 5: Среды сборки (Flavors), CI/CD и монорепозитории (41–50)
 
-### Задание 24. Cleartext HTTP только для локальной разработки
-
-`android/app/src/main/res/xml/network_security_config.xml`:
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">10.0.2.2</domain>
-    </domain-config>
-</network-security-config>
-```
-
-В `AndroidManifest.xml` у `application` указать `android:networkSecurityConfig="@xml/network_security_config"`. Для production использовать HTTPS и удалить исключение.
-
-### Задание 25. Native Splash
-
-`pubspec.yaml`:
-```yaml
-dev_dependencies:
-  flutter_native_splash: ^2.4.0
-
-flutter_native_splash:
-  color: "#FFFFFF"
-  image: assets/images/splash_logo.png
-  android: true
-  ios: true
-```
-
-Генерация:
-```bash
-dart run flutter_native_splash:create
-```
-
-### Задание 26. Deep Links myapp://
-
-Android Manifest внутри Activity:
-```xml
-<intent-filter>
-    <action android:name="android.intent.action.VIEW" />
-    <category android:name="android.intent.category.DEFAULT" />
-    <category android:name="android.intent.category.BROWSABLE" />
-    <data android:scheme="myapp" android:host="open" />
-</intent-filter>
-```
-
-iOS `Info.plist`: добавить `CFBundleURLTypes` с `CFBundleURLSchemes` → `myapp`. Обработку входящего URI реализовать в приложении.
-
-### Задание 27. Dynamic Colors Android 12+
-
-В нативной теме Android использовать Material 3 DayNight (если проект содержит соответствующую тему):
-```xml
-<style name="NormalTheme" parent="Theme.Material3.DayNight.NoActionBar">
-    <item name="android:windowLightStatusBar">?attr/isLightTheme</item>
-</style>
-```
-
-Для динамической палитры Flutter-приложения дополнительно использовать поддерживаемую библиотеку/механизм dynamic color и предусмотреть fallback для старых Android.
-
-### Задание 28. Минимальная версия iOS в Podfile
-
-`ios/Podfile`:
-```ruby
-platform :ios, '13.0'
-```
-
-Затем:
-```bash
-cd ios
-pod install
-cd ..
-```
-
-### Задание 29. ProGuard
-
-`android/app/proguard-rules.pro`:
-```pro
-# Сохранять аннотации и сигнатуры, нужные reflection-библиотекам.
--keepattributes *Annotation*
--keepattributes Signature
-```
-
-Подключить файл в release build type:
-```gradle
-buildTypes {
-    release {
-        minifyEnabled true
-        shrinkResources true
-        proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),
-                      'proguard-rules.pro'
-    }
-}
-```
-
-Правила keep для конкретных библиотек добавлять только по их документации и после проверки релизной сборки.
-
-### Задание 30. Keystore и key.properties
-
-`android/key.properties` (не коммитить):
-```properties
-storePassword=CHANGE_ME
-keyPassword=CHANGE_ME
-keyAlias=upload
-storeFile=../app/upload-keystore.jks
-```
-
-В `.gitignore`:
-```gitignore
-android/key.properties
-android/app/*.jks
-```
-
-В Gradle загрузить файл через `Properties`, настроить `signingConfigs.release` и назначить его release build. Реальные пароли и ключи в GitHub не загружать.
+41. **Настройка Flavor в Android Gradle:** Сконфигурируйте `flavorDimensions "default"` и два продукта `dev` и `prod` с разными суффиксами пакета (`.dev`).
+42. **Настройка схем сборки в Xcode (iOS Schemes):** Создайте две схемы `RunnerDev` и `RunnerProd` с раздельными Bundle Identifier.
+43. **Раздельные иконки для Dev и Prod:** Настройте генерацию иконки с лентой "DEV" для тестового стенда.
+44. **Скрипт проверки проекта перед коммитом (Git Pre-commit Hook):** Напишите bash-скрипт, запускающий `flutter analyze` и `flutter test` перед каждым коммитом.
+45. **Сборка APK и App Bundle:** Соберите релизные артефакты командами `flutter build apk --split-per-abi` и `flutter build appbundle`.
+46. **Конфигурация GitHub Actions для Flutter:** Напишите YAML-воркфлоу автоматического тестирования PR на ветку `main`.
+47. **Вынос общего кода в локальный Package:** Создайте внутри проекта поддиректорию `packages/ui_components` как автономный пакет со своим `pubspec.yaml`.
+48. **Управление переменными окружения через .env:** Настройте загрузку скрытых API-ключей через пакет `flutter_dotenv`.
+49. **Генерация карты зависимостей проекта:** Постройте графический граф модулей проекта с помощью инструментов анализа связности.
+50. **Итоговый аудит структуры крупного проекта:**
+    - Проверьте полное отсутствие логики в файле `main.dart` (только запуск и инициализация).
+    - Убедитесь в разделении на слои Core и Features.
+    - Проверьте отсутствие захардкоженных строковых путей к ассетам (используйте кодогенерацию `flutter_gen`).
+    - Подтвердите нулевой вывод ошибок утилитой `flutter analyze`.
 
 ---
-
-## Блок 4. Линтинг и статический анализ (31–40)
-
-### Задание 31. Very Good Analysis
-
-`pubspec.yaml`:
-```yaml
-dev_dependencies:
-  very_good_analysis: ^6.0.0
-```
-
-`analysis_options.yaml`:
-```yaml
-include: package:very_good_analysis/analysis_options.yaml
-```
-
-### Задание 32. Запрет пустых catch
-
-`analysis_options.yaml`:
-```yaml
-linter:
-  rules:
-    - empty_catches
-```
-
-Правильная обработка:
-```dart
-try {
-  await repository.load();
-} catch (error, stackTrace) {
-  AppLogger.log(LogLevel.error, 'Load failed: $error');
-  Error.throwWithStackTrace(error, stackTrace);
-}
-```
-
-### Задание 33. Ограничение длины строк
-
-Включить правило:
-```yaml
-linter:
-  rules:
-    - lines_longer_than_80_chars
-```
-
-Длинные выражения переносить на несколько строк; комментарии и URL также проверять, а не отключать правило глобально.
-
-### Задание 34. Сортировка импортов
-
-`analysis_options.yaml`:
-```yaml
-linter:
-  rules:
-    - directives_ordering
-```
-
-Порядок: Dart SDK → Flutter/framework → внешние пакеты → собственные файлы проекта. После изменения выполнить `dart format lib test` и `flutter analyze`.
-
-### Задание 35. BuildContext после await
-
-`analysis_options.yaml`:
-```yaml
-linter:
-  rules:
-    - use_build_context_synchronously
-```
-
-Безопасный шаблон:
-```dart
-Future<void> save(BuildContext context) async {
-  await repository.save();
-  if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(content: Text('Сохранено')),
-  );
-}
-```
-
-### Задание 36. Документация публичного API
-
-`analysis_options.yaml`:
-```yaml
-linter:
-  rules:
-    - public_member_api_docs
-```
-
-`lib/core/formatters/price_formatter.dart`:
-```dart
-/// Форматирует цену для отображения в интерфейсе.
-class PriceFormatter {
-  /// Создаёт форматтер цены.
-  const PriceFormatter();
-
-  /// Возвращает цену с двумя знаками после запятой.
-  String format(double value) => value.toStringAsFixed(2);
-}
-```
-
-### Задание 37. Имена файлов snake_case
-
-`analysis_options.yaml`:
-```yaml
-linter:
-  rules:
-    - file_names
-```
-
-Примеры корректных имён: `cart_screen.dart`, `api_client.dart`, `user_profile.dart`. Не использовать пробелы и CamelCase в именах файлов.
-
-### Задание 38. Неизменяемость параметров
-
-В Dart нельзя переназначать параметры при включённом соответствующем анализе. Предпочитать локальные `final`:
-```dart
-int totalPrice(List<int> prices) {
-  var total = 0;
-  for (final price in prices) {
-    total += price;
-  }
-  return total;
-}
-```
-
-Если проект использует конкретное правило набора линтера для параметров, включить его согласно версии установленного набора и проверить через `flutter analyze`.
-
-### Задание 39. Освобождение AnimationController
-
-`analysis_options.yaml`:
-```yaml
-linter:
-  rules:
-    - cancel_subscriptions
-    - close_sinks
-```
-
-`AnimationController`:
-```dart
-class PulseState extends State<Pulse> with SingleTickerProviderStateMixin {
-  late final AnimationController controller;
-
-  @override
-  void initState() {
-    super.initState();
-    controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 700),
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-}
-```
-
-### Задание 40. Локальное подавление lint-предупреждения
-
-```dart
-// ignore: avoid_print
-print('Временная диагностика');
-```
-
-Подавление действует на следующую строку. Использовать только при обоснованном исключении, добавить пояснение и по возможности устранить причину вместо игнорирования.
-
----
-
-## Блок 5. Flavors, CI/CD и монорепозитории (41–50)
-
-### Задание 41. Android Flavors dev и prod
-
-`android/app/build.gradle`:
-```gradle
-android {
-    flavorDimensions "default"
-    productFlavors {
-        dev {
-            dimension "default"
-            applicationIdSuffix ".dev"
-            versionNameSuffix "-dev"
-        }
-        prod {
-            dimension "default"
-        }
-    }
-}
-```
-
-Запуск: `flutter run --flavor dev` или `flutter run --flavor prod`. Для каждого flavor при необходимости задать отдельные ресурсы и API URL.
-
-### Задание 42. iOS Schemes RunnerDev и RunnerProd
-
-В Xcode: дублировать scheme Runner, назвать копии RunnerDev и RunnerProd; настроить Build Configuration и разные Bundle Identifier, например `ru.example.app.dev` и `ru.example.app`. Проверить Archive для каждой схемы.
-
-### Задание 43. Раздельные иконки Dev и Prod
-
-Вариант через конфигурации генератора:
-```yaml
-flutter_launcher_icons:
-  android: "launcher_icon"
-  ios: true
-  image_path: assets/icons/prod_icon.png
-```
-
-Для dev использовать отдельный файл `assets/icons/dev_icon.png` с заметной надписью DEV и отдельный запуск генератора с dev-конфигурацией. Не заменять production-иконку тестовой при релизе.
-
-### Задание 44. Git pre-commit hook
-
-`.git/hooks/pre-commit` (локально, файл исполняемый):
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-flutter analyze
-flutter test
-```
-
-Сделать исполняемым: `chmod +x .git/hooks/pre-commit`. Для общего репозитория hook лучше хранить в `scripts/` и подключать через документированную настройку `core.hooksPath`.
-
-### Задание 45. APK и App Bundle
-
-```bash
-flutter build apk --release --split-per-abi
-flutter build appbundle --release
-```
-
-Результаты: `build/app/outputs/flutter-apk/` и `build/app/outputs/bundle/release/app-release.aab`. Релиз подписывать отдельным release-keystore, не debug-ключом.
-
-### Задание 46. GitHub Actions для Flutter
-
-`.github/workflows/flutter.yml`:
-```yaml
-name: Flutter CI
-on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - run: flutter pub get
-      - run: dart format --output=none --set-exit-if-changed .
-      - run: flutter analyze
-      - run: flutter test
-```
-
-### Задание 47. Локальный UI package
-
-`packages/ui_components/pubspec.yaml`:
-```yaml
-name: ui_components
-publish_to: none
-version: 1.0.0
-environment:
-  sdk: '>=3.3.0 <4.0.0'
-dependencies:
-  flutter:
-    sdk: flutter
-```
-
-Корневой `pubspec.yaml`:
-```yaml
-dependencies:
-  ui_components:
-    path: packages/ui_components
-```
-
-Публичные компоненты экспортировать через `packages/ui_components/lib/ui_components.dart`.
-
-### Задание 48. Переменные окружения через flutter_dotenv
-
-`pubspec.yaml`:
-```yaml
-dependencies:
-  flutter_dotenv: ^5.1.0
-flutter:
-  assets:
-    - .env
-```
-
-`lib/main.dart`:
-```dart
-import 'package:flutter/widgets.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load(fileName: '.env');
-  runApp(const MyApp());
-}
-```
-
-**Безопасность:** значения, встроенные в мобильное приложение, можно извлечь. Секретные серверные ключи нельзя хранить в клиентском `.env`; секреты CI хранить в GitHub Actions Secrets.
-
-### Задание 49. Граф зависимостей проекта
-
-Получить список зависимостей:
-```bash
-flutter pub deps --json > dependencies.json
-```
-
-Для визуального графа использовать Mermaid в `docs/dependency-graph.md`:
-```mermaid
-flowchart TD
-  main --> core
-  main --> features
-  features --> domain
-  features --> data
-  features --> presentation
-  data --> core_network
-  presentation --> core_ui
-```
-
-Граф отражает направление зависимостей: Domain не должен зависеть от Flutter UI или конкретного HTTP-клиента.
-
-### Задание 50. Итоговый аудит структуры
-
-Рекомендуемая структура:
-```text
-lib/
-  main.dart
-  app/
-    app.dart
-  core/
-    di/
-    logger/
-    network/
-    router/
-    storage/
-    theme/
-    ui/
-  features/
-    auth/
-      data/
-      domain/
-      presentation/
-    cart/
-      data/
-      domain/
-      presentation/
-```
-
-Проверки:
-```bash
-flutter pub get
-dart format --output=none --set-exit-if-changed .
-flutter analyze
-flutter test
-```
-
-Критерии готовности: `main.dart` только инициализирует приложение; общие сервисы лежат в `core/`; функциональность разделена на `features/`; тесты проходят; нет ошибок анализатора. Для устранения строковых путей к ассетам можно подключить code generation, но перед сдачей проверить совместимость генератора с используемой версией Flutter.
-
----
-
-## Проверка проекта
-
-Выполнить из корня Flutter-проекта:
-```bash
-flutter pub get
-dart format .
-flutter analyze
-flutter test
-```
-
-Для Android:
-```bash
-flutter build apk --debug
-```
-
-Для реального доказательства сборки приложить скриншоты IDE/терминала с успешным выполнением команд и, где требуется, работающего приложения. Скриншоты должны быть получены из фактической сборки, а не нарисованы или подменены.
-
-## Скриншоты
-
-В Word-документе друга обнаружено 15 встроенных изображений, относящихся к отдельным примерам. Они не покрывают все 50 заданий. Для каждого пункта ниже в финальной версии должен быть свой снимок результата выполнения; пока фактические снимки сборки не приложены, здесь нельзя отмечать задания как проверенные на устройстве.
